@@ -1,0 +1,11 @@
+[package]
+name = "rust-text-editor"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.31", features = ["client", "unstable"] }
+memmap2 = "0.9"
+nix = { version = "0.27", features = ["mman"] }
+tempfile = "3"
