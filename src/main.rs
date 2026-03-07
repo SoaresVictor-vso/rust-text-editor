@@ -1,252 +1,107 @@
-use std::os::fd::AsFd;
+use std::io::{self, Write};
+use std::sync::{Arc, Mutex};
 use std::{fs::File, num::NonZeroUsize};
 
-use wayland_client::Proxy;
-use wayland_client::protocol::{wl_buffer, wl_registry, wl_shm_pool};
-use wayland_client::{
-    Connection, Dispatch, QueueHandle,
-    protocol::{wl_compositor, wl_shm, wl_surface},
-};
-use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
-
-struct AppState {
-    compositor: Option<wl_compositor::WlCompositor>,
-    shm: Option<wl_shm::WlShm>,
-    wm_base: Option<xdg_wm_base::XdgWmBase>,
-    running: bool,
-}
+mod sayhi;
+mod wayland;
 
 const WIDTH: i32 = 800;
 const HEIGHT: i32 = 600;
 
-impl Dispatch<wl_registry::WlRegistry, ()> for AppState {
-    fn event(
-        state: &mut Self,
-        registry: &wl_registry::WlRegistry,
-        event: wl_registry::Event,
-        _: &(),
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-    ) {
-        if let wl_registry::Event::Global {
-            name,
-            interface,
-            version,
-        } = event
-        {
-            match interface.as_str() {
-                "wl_compositor" => {
-                    state.compositor = Some(registry.bind::<wl_compositor::WlCompositor, _, _>(
-                        name,
-                        version.min(6),
-                        qh,
-                        (),
-                    ));
-                }
-                "wl_shm" => {
-                    state.shm =
-                        Some(registry.bind::<wl_shm::WlShm, _, _>(name, version.min(1), qh, ()));
-                }
-                "xdg_wm_base" => {
-                    state.wm_base = Some(registry.bind::<xdg_wm_base::XdgWmBase, _, _>(
-                        name,
-                        version.min(1),
-                        qh,
-                        (),
-                    ));
-                }
-                _ => {}
-            }
-        }
-    }
+#[derive(Clone)]
+enum Colors {
+    White = 0xFFFFFFFF,
+    Black = 0xFF000000,
+    Red = 0xFFFF0000,
+    Green = 0xFF00FF00,
+    Blue = 0xFF0000FF,
+    Cyan = 0xFF00FFFF,
+    Magenta = 0xFFFF00FF,
+    Yellow = 0xFFFFFF00,
 }
-
-impl Dispatch<wl_compositor::WlCompositor, ()> for AppState {
-    fn event(
-        _: &mut Self,
-        _: &wl_compositor::WlCompositor,
-        _: wl_compositor::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<wl_shm::WlShm, ()> for AppState {
-    fn event(
-        _: &mut Self,
-        _: &wl_shm::WlShm,
-        _: wl_shm::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<wl_surface::WlSurface, ()> for AppState {
-    fn event(
-        _: &mut Self,
-        _: &wl_surface::WlSurface,
-        _: wl_surface::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<wl_shm_pool::WlShmPool, ()> for AppState {
-    fn event(
-        _: &mut Self,
-        _: &wl_shm_pool::WlShmPool,
-        _: wl_shm_pool::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<wl_buffer::WlBuffer, ()> for AppState {
-    fn event(
-        _: &mut Self,
-        _: &wl_buffer::WlBuffer,
-        _: wl_buffer::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-    }
-}
-
-impl Dispatch<xdg_wm_base::XdgWmBase, ()> for AppState {
-    fn event(
-        _: &mut Self,
-        wm_base: &xdg_wm_base::XdgWmBase,
-        event: xdg_wm_base::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let xdg_wm_base::Event::Ping { serial } = event {
-            wm_base.pong(serial);
-        }
-    }
-}
-
-impl Dispatch<xdg_surface::XdgSurface, ()> for AppState {
-    fn event(
-        _: &mut Self,
-        xdg_surface: &xdg_surface::XdgSurface,
-        event: xdg_surface::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let xdg_surface::Event::Configure { serial } = event {
-            xdg_surface.ack_configure(serial);
-        }
-    }
-}
-
-impl Dispatch<xdg_toplevel::XdgToplevel, ()> for AppState {
-    fn event(
-        state: &mut Self,
-        _: &xdg_toplevel::XdgToplevel,
-        event: xdg_toplevel::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let xdg_toplevel::Event::Close = event {
-            state.running = false;
-        }
-    }
-}
-
 fn main() {
-    println!("Inicializando!");
+    // Chamada inicial para sayhi
+    sayhi::exec();
 
-    println!("Conectando ao Wayland...");
-    let conn = Connection::connect_to_env().expect("Não foi possível conectar ao Wayland");
+    let (mut event_queue, mut state, mut file, buffer, surface) = wayland::initialize_wayland();
 
-    let display = conn.display();
-    let mut event_queue = conn.new_event_queue();
-    let queue_handle = event_queue.handle();
+    let cor = Arc::new(Mutex::new(Colors::White));
 
-    println!("Wayland conectado com sucesso!");
-
-    println!("Registrando interfaces...");
-
-    let _registry = display.get_registry(&queue_handle, ());
-
-    let mut state = AppState {
-        compositor: None,
-        shm: None,
-        wm_base: None,
-        running: true,
-    };
-
-    event_queue.roundtrip(&mut state).unwrap();
-
-    println!("Interfaces registradas com sucesso!");
-
-    println!("Criando superfície...");
-    let surface = state
-        .compositor
-        .as_ref()
-        .unwrap()
-        .create_surface(&queue_handle, ());
-
-    println!("Superfície criada com sucesso!");
-
-    println!("Criando gerenciador de janelas...");
-    let xdg_surface = state
-        .wm_base
-        .as_ref()
-        .unwrap()
-        .get_xdg_surface(&surface, &queue_handle, ());
-
-    let xdg_toplevel = xdg_surface.get_toplevel(&queue_handle, ());
-    xdg_toplevel.set_title("Rust Text Editor".to_string());
-
-    surface.commit();
-    println!("Gerenciador de janelas criado com sucesso!");
-
-    println!("Criando buffer de compartilhamento de memória...");
-    let (file, _pool, buffer) =
-        create_buffer(&state.shm.as_ref().unwrap(), &queue_handle, WIDTH, HEIGHT);
-    draw_buffer_with_text(&file, WIDTH, HEIGHT);
-    surface.attach(Some(&buffer), 0, 0);
-    surface.damage_buffer(0, 0, WIDTH, HEIGHT);
-    println!("Buffer criado com sucesso!");
-
-    surface.commit();
-
+    start_input_thread(Arc::clone(&cor));
     while state.running {
+
+        let color = { cor.lock().unwrap().clone() };
+        draw_color_buffer(&file, WIDTH, HEIGHT, color);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, WIDTH, HEIGHT);
+
+        surface.commit();
+
         event_queue.blocking_dispatch(&mut state).unwrap();
     }
 }
 
-fn create_buffer(
-    shm: &wl_shm::WlShm,
-    qh: &QueueHandle<AppState>,
-    width: i32,
-    height: i32,
-) -> (File, wl_shm_pool::WlShmPool, wl_buffer::WlBuffer) {
+fn start_input_thread(cor: Arc<Mutex<Colors>>) {
+    std::thread::spawn(move || {
+        loop {
+            print!(
+                "(0: White, 1: Black, 2: Red, 3: Green, 4: Blue, 5: Cyan): "
+            );
+            io::stdout().flush().ok();
+            let mut input_text = String::new();
+            if io::stdin().read_line(&mut input_text).is_err() {
+                continue;
+            }
+            let num = match input_text.trim().parse::<i32>() {
+                Ok(n) => n,
+                Err(_) => 5,
+            };
+
+            let new_color = match num % 6 {
+                0 => Colors::White,
+                1 => Colors::Black,
+                2 => Colors::Red,
+                3 => Colors::Green,
+                4 => Colors::Blue,
+                5 => Colors::Cyan,
+                _ => Colors::Magenta,
+            };
+
+            if let Ok(mut guard) = cor.lock() {
+                *guard = new_color;
+            }
+        }
+    });
+}
+
+// input handled concurrently in a background thread now
+
+// `create_buffer` moved into `wayland` module.
+
+fn draw_color_buffer(file: &File, width: i32, height: i32, color: Colors) {
     let stride = width * 4; // RGBA8888
     let size = stride * height;
+    let map_len = NonZeroUsize::new(size as usize).unwrap();
 
-    let file = tempfile::tempfile().unwrap();
-    file.set_len(size as u64).unwrap();
+    unsafe {
+        let data = nix::sys::mman::mmap(
+            None,
+            map_len,
+            nix::sys::mman::ProtFlags::PROT_READ | nix::sys::mman::ProtFlags::PROT_WRITE,
+            nix::sys::mman::MapFlags::MAP_SHARED,
+            Some(file),
+            0,
+        )
+        .unwrap() as *mut u32;
 
-    let pool = shm.create_pool(file.as_fd(), size, qh, ());
+        let color_32 = color as u32;
+        let pixels = std::slice::from_raw_parts_mut(data, (width * height) as usize);
+        for px in pixels.iter_mut() {
+            *px = color_32;
+        }
 
-    let buffer = pool.create_buffer(0, width, height, stride, wl_shm::Format::Argb8888, qh, ());
-
-    (file, pool, buffer)
+        nix::sys::mman::munmap(data as *mut std::ffi::c_void, size as usize).unwrap();
+    }
 }
 
 fn draw_buffer_with_text(file: &File, width: i32, height: i32) {
@@ -270,16 +125,6 @@ fn draw_buffer_with_text(file: &File, width: i32, height: i32) {
         for px in pixels.iter_mut() {
             *px = 0xFFFFFFFF; // ARGB Branco opaco
         }
-        //  let sz = 800;
-        // for i in 0..height {
-        //     for j in 0..width {
-        //         if (i / sz + j / sz) % 2 == 0 {
-        //             pixels[(i * width + j) as usize] = 0xFF000000; // ARGB Preto opaco
-        //         } else {
-        //             pixels[(i * width + j) as usize] = 0xFFFFFFFF; // ARGB Branco opaco
-        //         }
-        //     }
-        // }
 
         // Desenhar texto "Olá" no canto superior direito
         // Usando uma fonte bitmap simples 5x7
@@ -330,13 +175,7 @@ fn get_simple_font() -> std::collections::HashMap<char, [u8; 7]> {
     font.insert(
         'O',
         [
-            0b01110, 
-            0b10001, 
-            0b10001, 
-            0b10001, 
-            0b10001, 
-            0b10001, 
-            0b01110,
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
         ],
     );
 
@@ -344,13 +183,7 @@ fn get_simple_font() -> std::collections::HashMap<char, [u8; 7]> {
     font.insert(
         'l',
         [
-            0b01100, 
-            0b00100, 
-            0b00100, 
-            0b00100, 
-            0b00100, 
-            0b00100, 
-            0b01110,
+            0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
         ],
     );
 
@@ -358,13 +191,7 @@ fn get_simple_font() -> std::collections::HashMap<char, [u8; 7]> {
     font.insert(
         'á',
         [
-            0b00010,
-            0b00100,
-            0b01110,
-            0b00001,
-            0b01111,
-            0b10001,
-            0b01111,
+            0b00010, 0b00100, 0b01110, 0b00001, 0b01111, 0b10001, 0b01111,
         ],
     );
 
