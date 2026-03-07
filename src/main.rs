@@ -22,7 +22,13 @@ enum Colors {
     Magenta = 0xFFFF00FF,
     Yellow = 0xFFFFFF00,
 }
+
+const FONT_PATH: &str = "";
 fn main() {
+    if FONT_PATH.is_empty() {
+        eprintln!("FONT_PATH is not set. Please set it to a valid TTF font file.");
+        return;
+    }
     // Chamada inicial para sayhi
     sayhi::exec();
 
@@ -53,14 +59,12 @@ fn main() {
     }
 }
 
-fn load_glyph(ch: char, size: f32) -> Result<(Vec<u8>, usize, usize), std::io::Error> {
-    let font_file = fs::read("font_path_here.ttf")?;
-    let font = Font::from_bytes(font_file, fontdue::FontSettings::default()).unwrap();
+fn load_glyph(ch: char, size: f32, font: &Font) -> Result<(Vec<u8>, usize, usize, i32), std::io::Error> {
     let (metrics, bitmap) = font.rasterize(ch, size);
     if metrics.width == 0 || metrics.height == 0 {
-        return Ok((Vec::new(), metrics.width, metrics.height));
+        return Ok((Vec::new(), metrics.width, metrics.height, metrics.ymin));
     }
-    return Ok((bitmap, metrics.width, metrics.height));
+    return Ok((bitmap, metrics.width, metrics.height, metrics.ymin));
 }
 
 fn start_input_thread(cor: Arc<Mutex<Colors>>) {
@@ -161,14 +165,21 @@ fn draw_buffer_with_text(file: &File, width: i32, height: i32) {
 
 fn draw_text_new(pixels: &mut [u32], width: i32, x: i32, y: i32, text: &str) {
     // Para cada caractere, carregar o glifo e desenhá-lo
+
+    let font_file = fs::read(FONT_PATH).unwrap();
+    let font = Font::from_bytes(font_file, fontdue::FontSettings::default()).unwrap();
     let mut cursor_x = x;
     let mut heigth_max = 0;
     for ch in text.chars() {
-        if let Ok((bitmap, glyph_width, glyph_height)) = load_glyph(ch, 30.0) {
+        if ch == ' ' {
+            cursor_x += 10; // Espaço maior para espaços
+            continue;
+        }
+        if let Ok((bitmap, glyph_width, glyph_height, glyph_ymin)) = load_glyph(ch, 30.0, &font) {
             if heigth_max == 0 {
                 heigth_max = glyph_height as i32;
             }
-            let h_offset = (heigth_max - glyph_height as i32);
+            let h_offset = (heigth_max - glyph_height as i32) - glyph_ymin;
             bitmap.iter().enumerate().for_each(|(i, &intensidade)| {
                 let px = cursor_x + (i as i32 % glyph_width as i32);
                 let py = y + (i as i32 / glyph_width as i32) + h_offset;
@@ -180,6 +191,8 @@ fn draw_text_new(pixels: &mut [u32], width: i32, x: i32, y: i32, text: &str) {
                 }
             });
             cursor_x += glyph_width as i32 + 1; // Avança para o próximo caractere com espaçamento
+        } else {
+            println!("Falha ao carregar glifo para '{}'", ch);
         }
     }
 }
