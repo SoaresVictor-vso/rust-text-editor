@@ -1,6 +1,9 @@
+use fontdue::Font;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use std::{fs::File, num::NonZeroUsize};
+
+use std::fs;
 
 mod sayhi;
 mod wayland;
@@ -25,28 +28,45 @@ fn main() {
 
     let (mut event_queue, mut state, mut file, buffer, surface) = wayland::initialize_wayland();
 
-    let cor = Arc::new(Mutex::new(Colors::White));
+    // let cor = Arc::new(Mutex::new(Colors::White));
 
-    start_input_thread(Arc::clone(&cor));
+    // start_input_thread(Arc::clone(&cor));
+    // while state.running {
+
+    //     let color = { cor.lock().unwrap().clone() };
+    //     draw_color_buffer(&file, WIDTH, HEIGHT, color);
+    //     surface.attach(Some(&buffer), 0, 0);
+    //     surface.damage_buffer(0, 0, WIDTH, HEIGHT);
+
+    //     surface.commit();
+
+    //     event_queue.blocking_dispatch(&mut state).unwrap();
+    // }
+
+    draw_buffer_with_text(&file, WIDTH, HEIGHT);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.damage_buffer(0, 0, WIDTH, HEIGHT);
+
+    surface.commit();
     while state.running {
-
-        let color = { cor.lock().unwrap().clone() };
-        draw_color_buffer(&file, WIDTH, HEIGHT, color);
-        surface.attach(Some(&buffer), 0, 0);
-        surface.damage_buffer(0, 0, WIDTH, HEIGHT);
-
-        surface.commit();
-
         event_queue.blocking_dispatch(&mut state).unwrap();
     }
+}
+
+fn load_glyph(ch: char, size: f32) -> Result<(Vec<u8>, usize, usize), std::io::Error> {
+    let font_file = fs::read("font_path_here.ttf")?;
+    let font = Font::from_bytes(font_file, fontdue::FontSettings::default()).unwrap();
+    let (metrics, bitmap) = font.rasterize(ch, size);
+    if metrics.width == 0 || metrics.height == 0 {
+        return Ok((Vec::new(), metrics.width, metrics.height));
+    }
+    return Ok((bitmap, metrics.width, metrics.height));
 }
 
 fn start_input_thread(cor: Arc<Mutex<Colors>>) {
     std::thread::spawn(move || {
         loop {
-            print!(
-                "(0: White, 1: Black, 2: Red, 3: Green, 4: Blue, 5: Cyan): "
-            );
+            print!("(0: White, 1: Black, 2: Red, 3: Green, 4: Blue, 5: Cyan): ");
             io::stdout().flush().ok();
             let mut input_text = String::new();
             if io::stdin().read_line(&mut input_text).is_err() {
@@ -128,13 +148,39 @@ fn draw_buffer_with_text(file: &File, width: i32, height: i32) {
 
         // Desenhar texto "Olá" no canto superior direito
         // Usando uma fonte bitmap simples 5x7
-        let text = "OOOOlá";
-        let start_x = width - 100; // 100 pixels da borda direita
+        let text = "Pato de Agasalho!";
+        let start_x = 100; // 100 pixels da borda direita
         let start_y = 10; // 10 pixels do topo
 
-        draw_text(pixels, width, start_x, start_y, text);
+        // draw_text(pixels, width, start_x, start_y, text);
+        draw_text_new(pixels, width, start_x, start_y, text);
 
         nix::sys::mman::munmap(data as *mut std::ffi::c_void, size as usize).unwrap();
+    }
+}
+
+fn draw_text_new(pixels: &mut [u32], width: i32, x: i32, y: i32, text: &str) {
+    // Para cada caractere, carregar o glifo e desenhá-lo
+    let mut cursor_x = x;
+    let mut heigth_max = 0;
+    for ch in text.chars() {
+        if let Ok((bitmap, glyph_width, glyph_height)) = load_glyph(ch, 30.0) {
+            if heigth_max == 0 {
+                heigth_max = glyph_height as i32;
+            }
+            let h_offset = (heigth_max - glyph_height as i32);
+            bitmap.iter().enumerate().for_each(|(i, &intensidade)| {
+                let px = cursor_x + (i as i32 % glyph_width as i32);
+                let py = y + (i as i32 / glyph_width as i32) + h_offset;
+                if px >= 0 && px < width && py >= 0 {
+                    let idx = (py * width + px) as usize;
+                    // Combinar a cor do texto com a cor de fundo usando alpha
+                    let text_color = 0x00FFFFFF - (intensidade as u32 * 0x00010101) + 0xFF000000;
+                    pixels[idx] = text_color;
+                }
+            });
+            cursor_x += glyph_width as i32 + 1; // Avança para o próximo caractere com espaçamento
+        }
     }
 }
 
