@@ -26,7 +26,7 @@ enum Colors {
 const FONT_PATH: &str = "";
 fn main() {
     if FONT_PATH.is_empty() {
-        eprintln!("FONT_PATH is not set. Please set it to a valid TTF font file.");
+        println!("\n*\n\x1b[31m* FONT_PATH is not set. Please set it to a valid TTF font file.\x1b[0m\n*\n");
         return;
     }
     // Chamada inicial para sayhi
